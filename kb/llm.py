@@ -247,15 +247,23 @@ def chat(prompt: str, system: str = "You are a helpful assistant.", tier: str = 
         return row["text"]
 
     fn = _PROVIDERS[provider]
+    min_interval = float(os.getenv("LLM_MIN_INTERVAL", "0") or 0)
     t0 = time.time()
-    for attempt in range(4):
+    for attempt in range(6):
+        if min_interval > 0 and provider != "stub":
+            with _lock:
+                prev = getattr(chat, "_last_ts", 0.0)
+                gap = min_interval - (time.time() - prev)
+                if gap > 0:
+                    time.sleep(gap)
+                chat._last_ts = time.time()
         try:
             text, tin, tout = fn(model, system, prompt, max_tokens)
             break
         except Exception as exc:  # retry transient errors with backoff
-            if attempt == 3 or provider == "stub":
+            if attempt == 5 or provider == "stub":
                 raise
-            wait = 2 ** attempt * 3
+            wait = min(60, 2 ** attempt * 4)
             print(f"  [llm] {type(exc).__name__}: {str(exc)[:120]} -> retry in {wait}s")
             time.sleep(wait)
     sec = time.time() - t0
